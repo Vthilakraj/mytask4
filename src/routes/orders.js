@@ -22,9 +22,9 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Idempotency-Key header is required' });
     }
 
-    const existingOrderId = orderStore.getOrderIdForIdempotencyKey(idempotencyKey);
+    const existingOrderId = await orderStore.getOrderIdForIdempotencyKey(idempotencyKey);
     if (existingOrderId) {
-      const existing = orderStore.getOrder(existingOrderId);
+      const existing = await orderStore.getOrder(existingOrderId);
       return res.status(200).json(toResponse(existing));
     }
 
@@ -43,23 +43,34 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: `provider must be one of ${SUPPORTED_PROVIDERS.join(', ')}` });
     }
 
-    const order = orderStore.createOrder({ idempotencyKey, ticketId, quantity, amount, currency, provider });
+    let order;
+    try {
+      order = await orderStore.createOrder({ idempotencyKey, ticketId, quantity, amount, currency, provider });
+    } catch (err) {
+      // Unique violation on idempotency_key: a concurrent request with the
+      // same key already created the order - return that one instead.
+      if (err.code === '23505') {
+        const concurrentId = await orderStore.getOrderIdForIdempotencyKey(idempotencyKey);
+        const existing = await orderStore.getOrder(concurrentId);
+        return res.status(200).json(toResponse(existing));
+      }
+      throw err;
+    }
 
     let providerData;
     if (provider === 'stripe') {
       const intent = await stripeService.createPaymentIntent(order);
-      orderStore.setProviderOrderId(order.id, intent.id);
+      await orderStore.setProviderOrderId(order.id, intent.id);
       providerData = { clientSecret: intent.client_secret, providerOrderId: intent.id };
     } else {
       const rpOrder = await razorpayService.createOrder(order);
-      orderStore.setProviderOrderId(order.id, rpOrder.id);
+      await orderStore.setProviderOrderId(order.id, rpOrder.id);
       providerData = { providerOrderId: rpOrder.id, keyId: process.env.RAZORPAY_KEY_ID };
     }
 
-    orderStore.transitionOrder(order.id, 'pending', { reason: 'provider_order_created' });
-    orderStore.saveIdempotencyKey(idempotencyKey, order.id);
+    await orderStore.transitionOrder(order.id, 'pending', { reason: 'provider_order_created' });
 
-    const finalOrder = orderStore.getOrder(order.id);
+    const finalOrder = await orderStore.getOrder(order.id);
     return res.status(201).json({ ...toResponse(finalOrder), ...providerData });
   } catch (err) {
     console.error('Error creating order:', err);
@@ -73,8 +84,8 @@ router.post('/', async (req, res) => {
  * informational only - the status itself is only ever changed by verified
  * webhook events (or explicit cancellation), never by this endpoint.
  */
-router.get('/:id', (req, res) => {
-  const order = orderStore.getOrder(req.params.id);
+router.get('/:id', async (req, res) => {
+  const order = await orderStore.getOrder(req.params.id);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   return res.json(toResponse(order));
 });
@@ -85,13 +96,13 @@ router.get('/:id', (req, res) => {
  * closed the checkout modal). Only orders that have not been paid yet can
  * be cancelled.
  */
-router.post('/:id/cancel', (req, res) => {
-  const { order, applied } = orderStore.transitionOrder(req.params.id, 'cancelled', { reason: 'user_cancelled' });
+router.post('/:id/cancel', async (req, res) => {
+  const { order, applied } = await orderStore.transitionOrder(req.params.id, 'cancelled', { reason: 'user_cancelled' });
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (!applied && order.status !== 'cancelled') {
     return res.status(409).json({ error: `Cannot cancel order in status '${order.status}'` });
   }
-  return res.json(toResponse(orderStore.getOrder(req.params.id)));
+  return res.json(toResponse(await orderStore.getOrder(req.params.id)));
 });
 
 function toResponse(order) {

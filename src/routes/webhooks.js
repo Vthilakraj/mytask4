@@ -11,7 +11,7 @@ const router = express.Router();
  * callback is never trusted on its own - this handler verifies the
  * signature and applies the resulting state transition.
  */
-router.post('/stripe', (req, res) => {
+router.post('/stripe', async (req, res) => {
   const signature = req.header('stripe-signature');
   let event;
   try {
@@ -23,7 +23,7 @@ router.post('/stripe', (req, res) => {
 
   // Replay/duplicate-delivery protection: Stripe may send the same event
   // more than once. We record processed event IDs and no-op on repeats.
-  if (orderStore.hasProcessedWebhookEvent('stripe', event.id)) {
+  if (await orderStore.hasProcessedWebhookEvent('stripe', event.id)) {
     return res.status(200).json({ received: true, duplicate: true });
   }
 
@@ -32,29 +32,29 @@ router.post('/stripe', (req, res) => {
 
   if (!orderId) {
     // Not one of our payment intents - acknowledge so Stripe stops retrying.
-    orderStore.markWebhookEventProcessed('stripe', event.id);
+    await orderStore.markWebhookEventProcessed('stripe', event.id);
     return res.status(200).json({ received: true });
   }
 
   switch (event.type) {
     case 'payment_intent.succeeded':
-      orderStore.transitionOrder(orderId, 'paid', { reason: 'stripe:payment_intent.succeeded', eventId: event.id });
+      await orderStore.transitionOrder(orderId, 'paid', { reason: 'stripe:payment_intent.succeeded', eventId: event.id });
       break;
     case 'payment_intent.payment_failed':
-      orderStore.transitionOrder(orderId, 'failed', { reason: 'stripe:payment_intent.payment_failed', eventId: event.id });
+      await orderStore.transitionOrder(orderId, 'failed', { reason: 'stripe:payment_intent.payment_failed', eventId: event.id });
       break;
     case 'payment_intent.canceled':
-      orderStore.transitionOrder(orderId, 'cancelled', { reason: 'stripe:payment_intent.canceled', eventId: event.id });
+      await orderStore.transitionOrder(orderId, 'cancelled', { reason: 'stripe:payment_intent.canceled', eventId: event.id });
       break;
     case 'charge.refunded':
-      orderStore.transitionOrder(orderId, 'refunded', { reason: 'stripe:charge.refunded', eventId: event.id });
+      await orderStore.transitionOrder(orderId, 'refunded', { reason: 'stripe:charge.refunded', eventId: event.id });
       break;
     default:
       // Unhandled event types are acknowledged but ignored.
       break;
   }
 
-  orderStore.markWebhookEventProcessed('stripe', event.id);
+  await orderStore.markWebhookEventProcessed('stripe', event.id);
   return res.status(200).json({ received: true });
 });
 
@@ -63,7 +63,7 @@ router.post('/stripe', (req, res) => {
  * Razorpay webhooks are HMAC-signed with a secret that is separate from the
  * API key. We verify against the raw body before trusting the payload.
  */
-router.post('/razorpay', (req, res) => {
+router.post('/razorpay', async (req, res) => {
   const signature = req.header('x-razorpay-signature');
 
   if (!razorpayService.verifyWebhookSignature(req.rawBody, signature)) {
@@ -74,7 +74,7 @@ router.post('/razorpay', (req, res) => {
   const event = JSON.parse(req.rawBody.toString('utf8'));
   const eventId = req.header('x-razorpay-event-id') || `${event.event}:${event.created_at}`;
 
-  if (orderStore.hasProcessedWebhookEvent('razorpay', eventId)) {
+  if (await orderStore.hasProcessedWebhookEvent('razorpay', eventId)) {
     return res.status(200).json({ received: true, duplicate: true });
   }
 
@@ -82,26 +82,26 @@ router.post('/razorpay', (req, res) => {
   const entity = (payload.payment && payload.payment.entity) || (payload.order && payload.order.entity);
   const providerOrderId = entity && (entity.order_id || entity.id);
 
-  const order = providerOrderId ? orderStore.getOrderByProviderOrderId('razorpay', providerOrderId) : null;
+  const order = providerOrderId ? await orderStore.getOrderByProviderOrderId('razorpay', providerOrderId) : null;
 
   if (!order) {
-    orderStore.markWebhookEventProcessed('razorpay', eventId);
+    await orderStore.markWebhookEventProcessed('razorpay', eventId);
     return res.status(200).json({ received: true });
   }
 
   switch (event.event) {
     case 'payment.captured':
     case 'order.paid':
-      orderStore.transitionOrder(order.id, 'paid', { reason: `razorpay:${event.event}`, eventId });
+      await orderStore.transitionOrder(order.id, 'paid', { reason: `razorpay:${event.event}`, eventId });
       break;
     case 'payment.failed':
-      orderStore.transitionOrder(order.id, 'failed', { reason: 'razorpay:payment.failed', eventId });
+      await orderStore.transitionOrder(order.id, 'failed', { reason: 'razorpay:payment.failed', eventId });
       break;
     default:
       break;
   }
 
-  orderStore.markWebhookEventProcessed('razorpay', eventId);
+  await orderStore.markWebhookEventProcessed('razorpay', eventId);
   return res.status(200).json({ received: true });
 });
 
