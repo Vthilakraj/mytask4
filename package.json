@@ -1,0 +1,19 @@
+{
+  "name": "ticket-payment-gateway",
+  "version": "1.0.0",
+  "description": "Ticket purchase backend with Stripe & Razorpay integration, idempotency and webhook security",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "lowdb": "^1.0.0",
+    "razorpay": "^2.9.4",
+    "stripe": "^16.12.0",
+    "uuid": "^9.0.1"
+  }
+}
