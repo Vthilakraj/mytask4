@@ -18,4 +18,19 @@ app.use('/api/sweep', sweepRouter);
 
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
+app.get('/', (req, res) => {
+  res.json({
+    name: 'Ticket Payment Gateway',
+    status: 'ok',
+    endpoints: {
+      health: 'GET /health',
+      createOrder: 'POST /api/orders',
+      getOrder: 'GET /api/orders/:id',
+      cancelOrder: 'POST /api/orders/:id/cancel',
+      stripeWebhook: 'POST /webhooks/stripe',
+      razorpayWebhook: 'POST /webhooks/razorpay',
+    },
+  });
+});
+
 module.exports = app;
